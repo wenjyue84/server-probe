@@ -1,0 +1,62 @@
+name: monthly
+# 1st of every month, 09:00 MYT: one WhatsApp + one e-mail (via an issue that @-mentions the owner) proving the probe
+# ran last month. The committed report also counts as repo activity, so GitHub does not switch off the 5-minute
+# schedule after 60 quiet days.
+on:
+  schedule:
+    - cron: '0 1 1 * *'
+  workflow_dispatch:
+    inputs:
+      month:
+        description: 'YYYY-MM to report (empty = last month)'
+        type: string
+        default: ''
+permissions:
+  actions: write
+  contents: write
+  issues: write
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: build report
+        env:
+          MONTH: ${{ inputs.month }}
+          STATE_KEY: ${{ secrets.STATE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh run list -R "$GITHUB_REPOSITORY" --workflow probe.yml --status completed --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -n "$id" ] && gh run download "$id" -R "$GITHUB_REPOSITORY" -n state -D prev >/dev/null 2>&1; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -pass env:STATE_KEY -in prev/state.enc -out tally.json 2>/dev/null || rm -f tally.json
+          fi
+          python3 monthly.py
+          rm -f tally.json
+      - name: WhatsApp
+        env:
+          WAHUB_API: ${{ secrets.WAHUB_API }}
+          WAHUB_KEY: ${{ secrets.WAHUB_KEY }}
+          WA_FROM: ${{ secrets.WA_FROM }}
+          WA_TO: ${{ secrets.WA_TO }}
+        run: |
+          body=$(python3 -c 'import json,os,sys; print(json.dumps({"instance":os.environ["WA_FROM"],"to":os.environ["WA_TO"],"text":sys.stdin.read(),"source":"server-probe"}))' < wa.txt)
+          code=$(curl -s -m 30 -o /dev/null -w '%{http_code}' -X POST "$WAHUB_API/api/send" \
+            -H "x-api-key: $WAHUB_KEY" -H 'content-type: application/json' --data-binary "$body")
+          echo "WhatsApp send HTTP $code"
+          [ "$code" = "200" ] || { echo "::error::monthly WhatsApp not sent (HTTP $code)"; exit 1; }
+      - name: e-mail (issue that mentions the owner) and commit the report
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          m=$(sed -E 's/^Probe report ([0-9-]+).*/\1/' title.txt)
+          mkdir -p reports && cp report.md "reports/$m.md"
+          url=$(gh issue create -R "$GITHUB_REPOSITORY" --title "$(cat title.txt)" \
+            --body "$(cat report.md)"$'\n\n'"@${GITHUB_REPOSITORY_OWNER} monthly proof that the probe is running.")
+          gh issue close -R "$GITHUB_REPOSITORY" "$url" >/dev/null
+          echo "issue: $url"
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add reports && git commit -qm "monthly report $m" && git push -q || echo "report unchanged"
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/probe.yml/enable" && echo "probe.yml schedule kept enabled"

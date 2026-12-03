@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v5
-      - name: probe both servers
+      - name: probe servers and websites
         id: probe
         continue-on-error: true
         env:
@@ -28,17 +28,27 @@ jobs:
           SECONDARY_IP: ${{ secrets.SECONDARY_IP }}
           HB_HOST: ${{ secrets.HB_HOST }}
           SITE_URL: ${{ secrets.SITE_URL }}
+          SITES: ${{ secrets.SITES }}
           FORCE_FAIL: ${{ inputs.force_fail }}
         run: bash probe.sh
       - name: WhatsApp on state change
+        id: alert
         env:
-          PROBE_RC: ${{ steps.probe.outcome == 'success' && '0' || '1' }}
+          FORCE_FAIL: ${{ inputs.force_fail }}
           WAHUB_API: ${{ secrets.WAHUB_API }}
           WAHUB_KEY: ${{ secrets.WAHUB_KEY }}
           WA_FROM: ${{ secrets.WA_FROM }}
           WA_TO: ${{ secrets.WA_TO }}
+          STATE_KEY: ${{ secrets.STATE_KEY }}
           GH_TOKEN: ${{ github.token }}
         run: bash alert.sh
-      - name: fail the run so GitHub e-mails the owner
-        if: steps.probe.outcome != 'success'
+      - name: keep state for the next run (encrypted)
+        uses: actions/upload-artifact@v7
+        with:
+          name: state
+          path: state.enc
+          retention-days: 3
+          if-no-files-found: error
+      - name: fail the run on a new problem so GitHub e-mails the owner
+        if: steps.alert.outputs.new_failures == 'true'
         run: exit 1

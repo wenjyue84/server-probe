@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Outside-in probe of two servers. Addresses come from repository secrets, so this public repo holds no server data.
-# Each check retries 3 times, 10 s apart. Failing check names go to failed.txt; exit 1 if any failed.
+# Outside-in probe of two servers and of Jay's websites (sites.py). Addresses and the site list come from repository
+# secrets, so this public repo holds no server data. Each server check retries 3 times, 10 s apart.
 # Logs of a public repo are public: print check names only, never addresses or response bodies.
 set -u
 : "${PRIMARY_IP:?}" "${SECONDARY_IP:?}" "${HB_HOST:?}" "${SITE_URL:?}"
@@ -30,6 +30,8 @@ try "主機 HTTPS 直連"          curl -fsS -m 15 -o /dev/null --resolve "$site
 try "主機 SSH 埠"              timeout 10 bash -c "</dev/tcp/$PRIMARY_IP/22"
 try "備機 SSH 埠"              timeout 10 bash -c "</dev/tcp/$SECONDARY_IP/22"
 try "備機看門狗心跳"           heartbeat_fresh
+
+python3 sites.py   # Jay's websites: home page + a few internal links (list in the SITES secret)
 
 if [ "${FORCE_FAIL:-}" = "true" ]; then echo "FAIL  測試（故意失敗）"; echo "測試（故意失敗，請忽略）" >> failed.txt; fi
 [ ! -s failed.txt ]
