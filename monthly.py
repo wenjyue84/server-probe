@@ -86,7 +86,13 @@ def main():
                 lines.append(f"• {k}：{n} 次（約 {n * 5} 分鐘）")
             verdict = f"{tally['bad_runs']} runs found a problem"
         pub_bad = str(tally["bad_runs"])
-    lines.append(f"這則訊息本身證明探測與月報都在正常運作。紀錄：https://github.com/{repo}/actions")
+    # A quiet month with almost no scheduled runs is not "all OK": the 5-minute schedule itself has stopped.
+    # GitHub skips some runs at busy times, so warn below half of the 288 a day.
+    if sched < days * 288 // 2:
+        lines.append(f"⚠️ 自動探測次數太少（應約 {days * 288} 次，只有 {sched} 次）：排程可能被 GitHub 停用或延遲，"
+                     f"請到 https://github.com/{repo}/actions 檢查。")
+        verdict = f"WARNING only {sched} scheduled runs; " + verdict
+    lines.append(f"這則訊息本身證明月報在運作。紀錄：https://github.com/{repo}/actions")
     open("wa.txt", "w", encoding="utf-8").write("\n".join(lines))
 
     open("report.md", "w", encoding="utf-8").write(
