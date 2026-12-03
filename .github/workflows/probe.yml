@@ -1,0 +1,44 @@
+name: probe
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      force_fail:
+        description: 'Fail on purpose to test the e-mail and WhatsApp alert'
+        type: boolean
+        default: false
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: probe both servers
+        id: probe
+        continue-on-error: true
+        env:
+          PRIMARY_IP: ${{ secrets.PRIMARY_IP }}
+          SECONDARY_IP: ${{ secrets.SECONDARY_IP }}
+          HB_HOST: ${{ secrets.HB_HOST }}
+          SITE_URL: ${{ secrets.SITE_URL }}
+          FORCE_FAIL: ${{ inputs.force_fail }}
+        run: bash probe.sh
+      - name: WhatsApp on state change
+        env:
+          PROBE_RC: ${{ steps.probe.outcome == 'success' && '0' || '1' }}
+          WAHUB_API: ${{ secrets.WAHUB_API }}
+          WAHUB_KEY: ${{ secrets.WAHUB_KEY }}
+          WA_FROM: ${{ secrets.WA_FROM }}
+          WA_TO: ${{ secrets.WA_TO }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash alert.sh
+      - name: fail the run so GitHub e-mails the owner
+        if: steps.probe.outcome != 'success'
+        run: exit 1
